@@ -31,8 +31,19 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
-      - name: Refresh blocklist
-        run: cargo run --release --example refresh
+      - name: Get latest snapshot from upstream
+        uses: actions/checkout@v4
+        with:
+          repository: hydrate-id/nawala
+          ref: main
+          path: upstream
+          lfs: true
+          fetch-depth: 1
+
+      - name: Copy upstream snapshot
+        run: |
+          set -euo pipefail
+          cp upstream/data/trustpositif.txt.gz data/trustpositif.txt.gz
 
       - name: Validate refreshed data
         shell: bash
