@@ -1,8 +1,8 @@
+
 name: refresh-data
 
 on:
   schedule:
-    # daily 03:00 UTC — Komdigi list updates regularly
     - cron: "0 3 * * *"
   workflow_dispatch:
 
@@ -15,7 +15,9 @@ concurrency:
 
 jobs:
   refresh:
-    runs-on: [self-hosted, macOS, arm64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -32,30 +34,44 @@ jobs:
       - name: Refresh blocklist
         run: cargo run --release --example refresh
 
+      - name: Validate refreshed data
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          FILE="data/trustpositif.txt.gz"
+
+          test -s "$FILE"
+          gzip -t "$FILE"
+
+          DOMAIN_COUNT=$(gzip -dc "$FILE" | wc -l)
+          DOMAIN_COUNT=$(echo "$DOMAIN_COUNT" | tr -d ' ')
+
+          echo "Domain lines: $DOMAIN_COUNT"
+
+          if [ "$DOMAIN_COUNT" -lt 9000000 ]; then
+            echo "ERROR: Domain count is below safety threshold."
+            exit 1
+          fi
+
       - name: Commit if data changed
-        id: commit
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
-          if git diff --exit-code -- data/trustpositif.txt.gz; then
-            echo "list unchanged, skipping commit"
-            echo "changed=false" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+
+          if git diff --quiet -- data/trustpositif.txt.gz; then
+            echo "List unchanged, skipping commit"
             exit 0
           fi
+
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+
+          git remote set-url origin \
+            "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+
           git add data/trustpositif.txt.gz
           git commit -m "chore: refresh data trustpositif"
           git push
-          echo "committed & pushed: blocklist updated"
-          echo "changed=true" >> "$GITHUB_OUTPUT"
-
-      # blocklist is embedded at compile time (include_bytes!), so prod needs a redeploy
-      - name: Deploy to Vercel
-        if: steps.commit.outputs.changed == 'true'
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: team_d6RzQIV110Ovvaz7cOD4SDmF
-          VERCEL_PROJECT_ID: prj_f6WI4pKE9ZqdBAflhWUGuM8DW2U8
-        run: npx --yes vercel@latest deploy --prod --yes --token "$VERCEL_TOKEN"
